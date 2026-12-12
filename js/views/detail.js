@@ -2,9 +2,10 @@
 
 import { state, filesOf, amountOf, periodById, refresh } from '../store.js';
 import {
-  toast, icon, esc, money, fmtBytes, daysBetween, actionSheet, confirmSheet,
+  toast, icon, esc, money, fmtBytes, daysBetween, actionSheet, confirmSheet, progressModal,
 } from '../ui.js';
 import { repo } from '../db.js';
+import { stayDays } from '../lodging.js';
 import { rerender } from '../render.js';
 import { importFiles, openInvoiceForm, openAttachmentForm, openBatchMeta, detectImported, openDetectProgress } from '../forms.js';
 import { takePhoto, pickFiles, saveBlob, shareBlob } from '../platform.js';
@@ -37,6 +38,11 @@ export function renderDetail(root) {
         <div>${daysBetween(p.start, p.end)} 天行程</div>
         <div>${invoices.length} 张票据 · ${attachments.length} 个附件</div>
       </div>
+    </div>
+    <div class="paid-bar${p.reimbursed ? ' ok' : ''}">
+      <span class="badge ${p.reimbursed ? 'green' : 'gray'}">${p.reimbursed ? '已报销' : '未报销'}</span>
+      <span class="paid-text">${p.reimbursed ? (p.reimbursedAt ? '标记于 ' + new Date(p.reimbursedAt).toLocaleDateString('zh-CN') : '已报销') : '还没报销'}</span>
+      <button class="btn small ${p.reimbursed ? 'ghost' : 'primary'}" data-a="toggle-paid">${p.reimbursed ? '改回未报销' : '标记已报销'}</button>
     </div>
     <div class="segmented">
       <button data-sub="invoice" class="${kind === 'invoice' ? 'is-active' : ''}">票据 ${invoices.length}</button>
@@ -94,6 +100,13 @@ export function renderDetail(root) {
   root.querySelectorAll('[data-a="add"]').forEach((b) => b.addEventListener('click', () => addFiles(p.id, kind)));
 
   const wire = (sel, fn) => { const el = root.querySelector(sel); if (el) el.addEventListener('click', fn); };
+  wire('[data-a="toggle-paid"]', async () => {
+    const next = !p.reimbursed;
+    await repo.savePeriod({ ...p, reimbursed: next, reimbursedAt: next ? Date.now() : null });
+    await refresh();
+    rerender();
+    toast(next ? '已标记为已报销' : '已改回未报销', 'ok');
+  });
   wire('[data-a="select-all"]', () => { list.forEach((f) => state.selection.add(f.id)); rerender(); });
   wire('[data-a="select-none"]', () => { state.selectMode = false; state.selection.clear(); rerender(); });
   wire('[data-a="sel-export"]', () => exportSelected(list, false));
@@ -114,6 +127,10 @@ function fileRow(f, selected, seqNo) {
     sub.push(`<b>${m.amount ? money(m.amount) : '待填金额'}</b>`);
     if (m.project) sub.push(esc(m.project));
     if (m.costItem) sub.push(esc(m.costItem));
+    if (m.stayStart && m.stayEnd) {
+      const days = stayDays(m.stayStart, m.stayEnd);
+      sub.push(`<span class="lodge-tag">住宿 ${esc(String(m.stayStart).slice(5))}~${esc(String(m.stayEnd).slice(5))}${days ? ` · ${days}天` : ''}</span>`);
+    }
   } else {
     sub.push(`${KIND_LABEL[f.fileKind] || '文件'} · ${fmtBytes(f.size)}`);
     if (m.project) sub.push(esc(m.project));
@@ -251,12 +268,18 @@ async function exportSelected(list, share) {
     return;
   }
 
-  toast('正在打包…');
+  const pp = progressModal({
+    title: '正在打包 ZIP',
+    hint: `共 ${files.length} 个文件，全部在手机本地处理。`,
+  });
   const zip = new JSZip();
   const rootName = safeName(p ? p.name : '导出');
   const used = new Set();
+  let doneCount = 0;
   for (const f of files) {
     const buf = await repo.data(f.id);
+    doneCount++;
+    pp.set(doneCount, files.length, `正在读取第 ${doneCount}/${files.length} 个文件`);
     if (!buf) continue;
     const folder = f.kind === 'invoice' ? '票据' : '附件';
     let name = safeName(f.name, '文件');
@@ -265,7 +288,11 @@ async function exportSelected(list, share) {
     used.add(folder + name);
     zip.file(`${rootName}/${folder}/${name}`, buf, { binary: true });
   }
-  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 5 } });
+  const blob = await zip.generateAsync(
+    { type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 5 } },
+    (m) => pp.percent(m.percent, `正在压缩 ${Math.round(m.percent)}%`),
+  );
+  pp.close();
   const filename = `${rootName}_${files.length}个文件.zip`;
   const res = share ? await shareBlob(blob, filename) : await saveBlob(blob, filename);
   if (res.ok && !share) toast('已导出 ZIP', 'ok');
