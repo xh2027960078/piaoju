@@ -313,3 +313,12 @@ export function progressModal({ title = '处理中', hint = '' } = {}) {
     },
   };
 }
+/** 报销时间：精确到小时，格式 12-12 15:30 */
+export function fmtPaidAt(ts) {
+  const n = Number(ts) || 0;
+  if (!n) return '';
+  const d = new Date(n);
+  if (Number.isNaN(d.getTime())) return '';
+  const p2 = (x) => String(x).padStart(2, '0');
+  return `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
