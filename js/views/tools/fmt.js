@@ -5,7 +5,7 @@
  */
 import { toast } from '../../ui.js';
 import { saveBlob } from '../../platform.js';
-import { loadPdfLib } from '../../pdftext.js';
+import { loadPdfLib, renderPageRobust } from '../../pdftext.js';
 import { buildPdfFromJpegs } from '../../lib/pdflite.js';
 
 const IMG_TARGETS = [
@@ -121,16 +121,15 @@ async function imagesToPdf(files) {
 async function pdfToImages(file) {
   const lib = await loadPdfLib();
   const buf = await file.arrayBuffer();
-  const doc = await lib.getDocument({ data: new Uint8Array(buf) }).promise;
+  const doc = await lib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
   const out = [];
   const maxPages = Math.min(doc.numPages, 30);
   for (let p = 1; p <= maxPages; p++) {
     const page = await doc.getPage(p);
     const viewport = page.getViewport({ scale: 2 });
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round(viewport.width);
-    canvas.height = Math.round(viewport.height);
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    // 稳健渲染：透明组/内嵌图片的发票也能出内容
+    await renderPageRobust(page, viewport, canvas, buf);
     const blob = await canvasToBlob(canvas, 'image/png', 0.95);
     out.push({ name: `${baseName(file.name)}-第${p}页.png`, blob, info: `${canvas.width}×${canvas.height} · ${fmtSize(blob.size)}` });
   }
@@ -140,7 +139,7 @@ async function pdfToImages(file) {
 async function pdfToText(file) {
   const lib = await loadPdfLib();
   const buf = await file.arrayBuffer();
-  const doc = await lib.getDocument({ data: new Uint8Array(buf) }).promise;
+  const doc = await lib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
   const pages = [];
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p);
