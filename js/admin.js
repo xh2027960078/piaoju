@@ -184,8 +184,28 @@ async function apkInternalVersion(file) {
     const entry = zip.file('assets/www/js/config.js') || (zip.file(/assets\/www\/js\/config\.js$/) || [])[0];
     if (!entry) return null;
     const txt = await entry.async('string');
-    const m = txt.match(/version:\s*['"]([^'"]+)['"]/);
-    return m ? m[1] : null;
+    // ① 字面量：version: '1.9.4'
+    let m = txt.match(/version:\s*['"]([^'"]+)['"]/);
+    if (m) return m[1];
+    // ② 变量形式：version: APP_VERSION → 再找 const APP_VERSION = '1.9.4'
+    m = txt.match(/version:\s*([A-Za-z_][A-Za-z0-9_]*)/);
+    if (m) {
+      const re = new RegExp(String(m[1]) + "\\s*=\\s*['\"]([^'\"]+)['\"]");
+      const m2 = txt.match(re);
+      if (m2) return m2[1];
+    }
+    // ③ 模板字符串：version: `1.9.4`
+    m = txt.match(/version:\s*`([^`]+)`/);
+    if (m) return m[1];
+    // ④ 兜底：assets/www/app/version.json
+    const vj = zip.file('assets/www/app/version.json');
+    if (vj) {
+      try {
+        const j = JSON.parse(await vj.async('string'));
+        if (j && j.version) return String(j.version);
+      } catch (e2) { /* ignore */ }
+    }
+    return null;
   } catch (e) {
     return null;
   }
