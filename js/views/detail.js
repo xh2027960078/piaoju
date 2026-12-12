@@ -2,7 +2,7 @@
 
 import { state, filesOf, amountOf, periodById, refresh } from '../store.js';
 import {
-  toast, icon, esc, money, fmtBytes, daysBetween, actionSheet, confirmSheet, progressModal,
+  toast, icon, esc, money, fmtBytes, daysBetween, actionSheet, confirmSheet, progressModal, fmtPaidAt,
 } from '../ui.js';
 import { repo } from '../db.js';
 import { stayDays } from '../lodging.js';
@@ -41,7 +41,7 @@ export function renderDetail(root) {
     </div>
     <div class="paid-bar${p.reimbursed ? ' ok' : ''}">
       <span class="badge ${p.reimbursed ? 'green' : 'gray'}">${p.reimbursed ? '已报销' : '未报销'}</span>
-      <span class="paid-text">${p.reimbursed ? (p.reimbursedAt ? '标记于 ' + new Date(p.reimbursedAt).toLocaleDateString('zh-CN') : '已报销') : '还没报销'}</span>
+      <span class="paid-text">${p.reimbursed ? (p.reimbursedAt ? '报销时间 ' + fmtPaidAt(p.reimbursedAt) : '已报销') : '还没报销'}</span>
       <button class="btn small ${p.reimbursed ? 'ghost' : 'primary'}" data-a="toggle-paid">${p.reimbursed ? '改回未报销' : '标记已报销'}</button>
     </div>
     <div class="segmented">
