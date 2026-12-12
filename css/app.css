@@ -212,6 +212,32 @@ svg[aria-hidden="true"] { fill: none; stroke: currentColor; stroke-width: 1.8; s
 .badge.amber { background: var(--accent-soft); color: #c47a08; }
 .badge.green { background: var(--ok-soft); color: var(--ok); }
 .badge.gray { background: var(--card-soft); color: var(--text-3); }
+
+/* ---- 首页周期：报销状态页签 / 多选 ---- */
+.pv-pick { position: relative; }
+.pv-check {
+  flex: 0 0 26px; width: 26px; height: 26px; border-radius: 8px;
+  border: 2px solid var(--line); display: flex; align-items: center; justify-content: center;
+  font-size: 15px; font-weight: 700; color: transparent; margin-top: 2px;
+}
+.pv-on .pv-check { background: var(--primary); border-color: var(--primary); color: #fff; }
+.pv-on { outline: 2px solid var(--primary); outline-offset: -2px; }
+.pv-bar {
+  position: sticky; bottom: 8px; margin: 14px 2px 4px; padding: 10px 12px;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .10);
+}
+.pv-bar-info { font-size: 13px; color: var(--text-2); margin-right: auto; font-weight: 600; }
+
+/* ---- 周期详情：报销状态条 ---- */
+.paid-bar {
+  display: flex; align-items: center; gap: 10px; margin: 2px 2px 12px;
+  padding: 10px 12px; border-radius: 14px;
+  background: var(--card-soft); border: 1px solid var(--line);
+}
+.paid-bar.ok { background: var(--ok-soft); border-color: transparent; }
+.paid-bar .paid-text { flex: 1; min-width: 0; font-size: 13px; color: var(--text-2); }
 @media (prefers-color-scheme: dark) { .badge.amber { color: var(--accent); } }
 
 /* ---------- buttons ---------- */
@@ -623,11 +649,18 @@ svg[aria-hidden="true"] { fill: none; stroke: currentColor; stroke-width: 1.8; s
 .cal-day.l3 { background: #a9c1ff; }
 .cal-day.l4 { background: #7fa3ff; }
 .cal-day.l4 .v, .cal-day.l4 .d { color: #fff; }
+/* 住宿费均摊的那几天：绿色标记，和普通支出区分开 */
+.cal-day.lodge { box-shadow: inset 0 0 0 2px var(--ok, #2fa36b); }
+.cal-day.lodge .v { color: var(--ok, #2fa36b); font-weight: 800; }
+.cal-day.lodge.l3, .cal-day.lodge.l4 { background: #cdeedb; }
+.cal-day.lodge.l3 .v, .cal-day.lodge.l4 .v, .cal-day.lodge.l3 .d, .cal-day.lodge.l4 .d { color: #1e7a4d; }
 @media (prefers-color-scheme: dark) {
   .cal-day.l1 { background: #1b2a4d; }
   .cal-day.l2 { background: #21365f; }
   .cal-day.l3 { background: #2a4a86; }
   .cal-day.l4 { background: #3560ad; }
+  .cal-day.lodge.l3, .cal-day.lodge.l4 { background: #1e3d2c; }
+  .cal-day.lodge .v { color: #6fd39a; }
 }
 .cal-foot { display: flex; justify-content: space-between; margin-top: 12px; font-size: 12.5px; color: var(--text-3); }
 /* ---------- 批量录入的「统一设置」标签 ---------- */
@@ -1260,3 +1293,94 @@ body.has-wallpaper .stat {
 .collage-move[disabled] { opacity: .3; }
 .collage-item.dragging { opacity: .85; transform: scale(1.06); z-index: 5; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
 .scan-rot { position:absolute; right:6px; bottom:6px; width:26px; height:26px; border-radius:13px; border:0; background:rgba(0,0,0,.55); color:#fff; font-size:14px; line-height:1; }
+/* ---- 导出/生成进度弹层 ---- */
+.progress-modal {
+  position: fixed; inset: 0; z-index: 90;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .32); padding: 22px;
+  animation: pmFade .18s ease;
+}
+@keyframes pmFade { from { opacity: 0 } to { opacity: 1 } }
+.pm-box {
+  width: 100%; max-width: 320px; padding: 18px 18px 16px;
+  border-radius: 18px; background: var(--card, #fff);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, .22);
+}
+.pm-title { font-size: 15px; font-weight: 700; margin-bottom: 12px; }
+.pm-bar { height: 8px; border-radius: 999px; background: var(--card-soft, #eef); overflow: hidden; }
+.pm-bar i {
+  display: block; height: 100%; width: 0; border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary, #3b6ef6), #6f9bff);
+  transition: width .18s ease;
+}
+.pm-line { display: flex; justify-content: space-between; margin-top: 8px; font-size: 12px; color: var(--text-2, #556); }
+.pm-pct { font-weight: 700; font-variant-numeric: tabular-nums; }
+.pm-text { max-width: 68%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+.pm-hint { margin-top: 10px; font-size: 11.5px; color: var(--text-3, #889); line-height: 1.5; }
+.pm-done .pm-box { transition: opacity .2s ease; opacity: .96; }
+/* ---- 住宿费入住区间 ---- */
+.stay-box {
+  margin: -4px 2px 12px; padding: 10px 12px 2px;
+  border-radius: 14px; background: var(--ok-soft, #eaf7f0);
+  border: 1px solid transparent;
+}
+.stay-box .field-label { color: var(--ok, #2fa36b); }
+.stay-box .hint { color: var(--text-2); }
+/* 票据行里的住宿区间标签 */
+.lodge-tag {
+  display: inline-block; padding: 1px 7px; border-radius: 999px;
+  background: var(--ok-soft, #eaf7f0); color: var(--ok, #2fa36b);
+  font-weight: 700; font-size: 11.5px;
+}
+/* ---- 首页合计：已报销 / 未报销 ---- */
+.pv-total {
+  margin: 14px 2px 4px; padding: 12px 14px;
+  border-radius: 16px; background: var(--card); border: 1px solid var(--line);
+}
+.pv-total-row { display: flex; flex-direction: column; gap: 6px; }
+.pv-total-item {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 13px; color: var(--text-2);
+}
+.pv-total-item b {
+  margin-left: auto; font-size: 15px; color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.pv-total-item small { color: var(--text-3); font-size: 11.5px; }
+.pv-total-item .dot {
+  width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px;
+}
+.pv-total-item .dot.ok { background: var(--ok, #2fa36b); }
+.pv-total-item .dot.gray { background: var(--text-3, #99a); }
+.pv-total-all {
+  margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--line);
+  font-size: 12px; color: var(--text-3); text-align: right;
+}
+/* 图表统计卡里的副标题 */
+.stat-sub { margin-top: 3px; font-size: 11.5px; opacity: .78; font-variant-numeric: tabular-nums; }
+/* 汇总比较：右侧范围下拉 */
+.chart-span {
+  height: 30px; padding: 0 8px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--card-soft);
+  color: var(--text-2); font-size: 12.5px; font-weight: 600;
+  -webkit-appearance: none; appearance: none;
+  background-image: none;
+}
+.chart-span:focus { outline: 2px solid var(--primary-soft); }
+/* ---- 首页顶部：合计 + 已报销/未报销 ---- */
+.page-sub .sub-line { display: block; }
+.page-sub .sub-sum {
+  display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+  margin-top: 3px; font-size: 12px; color: var(--text-2);
+}
+.page-sub .sub-sum .dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px; }
+.page-sub .sub-sum .dot.ok { background: var(--ok, #2fa36b); }
+.page-sub .sub-sum .dot.gray { background: var(--text-3, #99a); }
+.page-sub .sub-sum small { color: var(--text-3); font-size: 11px; margin-right: 6px; }
+/* ---- 状态文字标签（导出列表等） ---- */
+.pv-state {
+  display: inline-block; margin-left: 8px; font-size: 12px; font-weight: 700;
+  vertical-align: middle;
+}
+.pv-state.ok { color: var(--ok, #2fa36b); }
+.pv-state.unpaid { color: var(--danger, #e5484d); }
