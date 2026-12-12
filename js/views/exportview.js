@@ -1,8 +1,9 @@
 /* 导出中心：ZIP 打包（按项目中心/周期）+ 报销单生成 + 转发 */
 
-import { state, statsByPeriod } from '../store.js';
+import { state, statsByPeriod, refresh } from '../store.js';
 import { esc, icon, money, toast, sheet, confirmSheet, progressModal } from '../ui.js';
 import { buildZip, buildReimbursement, rowsForTemplate, zipFileName, safeName } from '../exporter.js';
+import { repo } from '../db.js';
 import { saveBlob, shareBlob } from '../platform.js';
 import { rerender } from '../render.js';
 import { track } from '../telemetry.js';
@@ -166,7 +167,10 @@ async function doZip(share) {
     track('export_zip', { count });
     const filename = `${root}.zip`;
     const res = share ? await shareBlob(blob, filename) : await saveBlob(blob, filename);
+    let marked = 0;
+    if (res.ok) marked = await markExportedPaid(ids);
     handleResult(res, share, `已打包 ${count} 个文件`, filename, blob);
+    if (marked) toast(`${marked} 个周期已自动标记为已报销`, 'ok');
   } catch (e) {
     pp.close('打包失败：' + e.message);
     toast('打包失败：' + e.message, 'err');
@@ -199,13 +203,33 @@ async function doXlsx(share) {
     pp.close();
     const filename = `${zipFileName()}_员工报销单.xlsx`;
     const res = share ? await shareBlob(blob, filename) : await saveBlob(blob, filename);
+    let marked2 = 0;
+    if (res.ok) marked2 = await markExportedPaid(ids);
     handleResult(res, share, `已生成 ${rows.length} 行费用明细`, filename, blob);
+    if (marked2) toast(`${marked2} 个周期已自动标记为已报销`, 'ok');
   } catch (e) {
     pp.close('生成失败：' + e.message);
     toast('生成失败：' + e.message, 'err');
   }
 }
 
+
+/** 导出成功后，把这批周期自动标为已报销（记录时间，便于追溯） */
+async function markExportedPaid(ids) {
+  const now = Date.now();
+  let n = 0;
+  for (const id of ids) {
+    const p = state.periods.find((x) => x.id === id);
+    if (!p || p.reimbursed) continue;
+    await repo.savePeriod({ ...p, reimbursed: true, reimbursedAt: now });
+    n++;
+  }
+  if (n) {
+    await refresh();
+    rerender();
+  }
+  return n;
+}
 function handleResult(res, shared, okText, filename, blob) {
   if (!res.ok) {
     if (!res.canceled) toast(res.error || '操作失败', 'err');
