@@ -1,8 +1,8 @@
 {
-    "versionCode":  143,
-    "versionName":  "1.9.4",
-    "url":  "https://pihrlxposrvbifachezg.supabase.co/storage/v1/object/public/app/piaoju-1.9.4.apk",
+    "versionCode":  144,
+    "versionName":  "1.9.5",
+    "url":  "https://pihrlxposrvbifachezg.supabase.co/storage/v1/object/public/app/piaoju-1.9.5.apk",
     "size":  27207169,
-    "notes":  "1. 修复：配置里 version 写成变量导致管理页无法识别 APK 版本（无法发布）。已恢复为字面量\n2. 管理页版本识别增强：同时支持 version: \u00271.9.4\u0027 / version: APP_VERSION / 模板字符串 / app/version.json\n3. apkUrl 修正为 piaoju-1.9.4-143.apk（与管理页上传命名一致）",
+    "notes":  "1. 选中周期导出（ZIP 或报销单）成功后，自动把这批周期标记为已报销，并记录时间\n2. 已报销状态后面显示报销时间，精确到分钟（如 12-12 15:30）：首页周期卡、周期详情页\n3. 修复更新安装被拦：安装包与后台记录 versionCode 不一致时改为弹窗确认，不再直接阻止\n4. 管理页发布 APK 时自动读取包内版本名与 versionCode 并回填表单，避免记录不一致",
     "force":  false
 }
