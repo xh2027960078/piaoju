@@ -8,15 +8,28 @@ import { pickOption } from './picker.js';
 import { buildFileName, uniqueNameInPeriod } from './naming.js';
 import { openFileViewer } from './viewer.js';
 import { detectFromPdf } from './pdftext.js';
+import { stayDays } from './lodging.js';
 
 const OPTIONS = window.OPTIONS || { costItems: [], travelTypes: [], invoiceTypes: [], departments: [], projects: [], orgs: [] };
+
+/** 项目中心选项：模板里的「项目中心」工作表优先（更新更全），再并上内置列表 */
+function projectOptions() {
+  const fromTemplate = (state && state.templateProjects) || [];
+  const base = OPTIONS.projects || [];
+  if (!fromTemplate.length) return base;
+  const seen = new Set(fromTemplate.map((x) => x.name));
+  return [
+    ...fromTemplate.map((x) => ({ name: x.name, code: x.code })),
+    ...base.filter((x) => !seen.has(x.name)),
+  ];
+}
 
 const LISTS = {
   costItem: { label: '费用项目', list: () => OPTIONS.costItems },
   travelType: { label: '差旅费类型', list: () => OPTIONS.travelTypes },
   invoiceType: { label: '发票类型', list: () => OPTIONS.invoiceTypes },
   dept: { label: '费用承担部门', list: () => OPTIONS.departments },
-  project: { label: '项目中心', list: () => OPTIONS.projects },
+  project: { label: '项目中心', list: projectOptions },
   org: { label: '申请组织', list: () => OPTIONS.orgs },
 };
 
@@ -60,7 +73,7 @@ export function openPeriodForm(existing = null) {
     let settled = false;
     const finish = (v) => { if (!settled) { settled = true; resolve(v); } };
     const today = todayISO();
-    const p = existing || { name: '', start: today, end: today, from: '', to: '', note: '' };
+    const p = existing || { name: '', start: today, end: today, from: '', to: '', note: '', project: '' };
     let nameTouched = !!existing;
 
     const body = `
@@ -80,6 +93,7 @@ export function openPeriodForm(existing = null) {
         <div class="field"><label class="field-label">目的地</label>
           <input class="input" id="pTo" value="${esc(p.to || '')}" placeholder="如：东莞" maxlength="20" /></div>
       </div>
+      ${pickButton('project', p.project || '', '项目中心（导入票据时的默认值）')}
       <div class="field">
         <label class="field-label">备注</label>
         <input class="input" id="pNote" value="${esc(p.note || '')}" placeholder="选填" maxlength="60" />
@@ -93,6 +107,8 @@ export function openPeriodForm(existing = null) {
              <button class="btn primary" data-x="1">${existing ? '保存' : '创建'}</button>`,
       onMount(root, close) {
         const $ = (id) => root.querySelector(id);
+        const current = { ...p };
+        bindPick(root, current);
         const nameEl = $('#pName'), startEl = $('#pStart'), endEl = $('#pEnd'), toEl = $('#pTo');
         const daysEl = $('#pDays');
 
@@ -124,6 +140,7 @@ export function openPeriodForm(existing = null) {
             from: $('#pFrom').value.trim(),
             to: toEl.value.trim(),
             note: $('#pNote').value.trim(),
+            project: current.project || '',
           });
           close();
         }));
@@ -154,6 +171,11 @@ function bindPick(root, current) {
     if (v === null) return;
     current[key] = v;
     setPickUI(root, key, v);
+    // 选择器是独立的弹层，选项点击不会冒泡到表单；
+    // 这里主动通知，让表单能立刻响应（例如住宿费显示入住日期）
+    try {
+      root.dispatchEvent(new CustomEvent('pickchange', { detail: { key, value: v }, bubbles: true }));
+    } catch (err) { /* 老 WebView 不支持 CustomEvent 构造时忽略 */ }
   });
 }
 
@@ -169,7 +191,7 @@ export function openInvoiceForm(file, { onSaved } = {}) {
   const meta = {
     amount: '', date: p ? p.start : todayISO(),
     costItem: '', travelType: '', invoiceType: '',
-    project: '', from: p ? (p.from || '') : '', to: p ? (p.to || '') : '', remark: '',
+    project: p ? (p.project || '') : '', from: p ? (p.from || '') : '', to: p ? (p.to || '') : '', remark: '',
     ...(file.meta || {}),
     dept: state.settings.dept || '',
   };
@@ -194,6 +216,15 @@ export function openInvoiceForm(file, { onSaved } = {}) {
     <div class="chip-row" id="amtChips" style="margin:-6px 2px 12px"></div>
     ${pickButton('project', meta.project, '项目中心')}
     ${pickButton('costItem', meta.costItem, '费用项目')}
+    <div class="stay-box" id="stayBox" style="display:none">
+      <div class="field-row">
+        <div class="field"><label class="field-label">入住日期</label>
+          <input class="input" data-f="stayStart" type="date" value="${esc(meta.stayStart || '')}" /></div>
+        <div class="field"><label class="field-label">离店日期</label>
+          <input class="input" data-f="stayEnd" type="date" value="${esc(meta.stayEnd || '')}" /></div>
+      </div>
+      <p class="hint" id="stayHint" style="margin:-4px 2px 12px">住宿费会按入住天数平均分摊到「每日花费」里，用绿色标出</p>
+    </div>
     <div class="field-row" style="align-items:flex-start">
       <div style="flex:1;min-width:0">${pickButton('travelType', meta.travelType, '差旅费类型')}</div>
       <div style="flex:1;min-width:0">${pickButton('invoiceType', meta.invoiceType, '发票类型')}</div>
@@ -221,6 +252,44 @@ export function openInvoiceForm(file, { onSaved } = {}) {
         bindPick(root, current);
         root.querySelector('[data-preview]').addEventListener('click', () => openFileViewer(file.id, {}));
 
+        // 住宿费：显示入住日期区间，并按天均摊提示
+        const stayBox = root.querySelector('#stayBox');
+        const stayHint = root.querySelector('#stayHint');
+        const syncStay = () => {
+          const isStay = String(current.costItem || '').indexOf('住宿') >= 0;
+          if (stayBox) stayBox.style.display = isStay ? '' : 'none';
+          if (!isStay || !stayHint) return;
+          const sEl = root.querySelector('[data-f="stayStart"]');
+          const eEl = root.querySelector('[data-f="stayEnd"]');
+          const amtEl = root.querySelector('[data-f="amount"]');
+          const s = (sEl && sEl.value) || '';
+          const e2 = (eEl && eEl.value) || '';
+          const amt = Number((amtEl && amtEl.value) || 0);
+          const days = stayDays(s, e2);
+          if (!days) {
+            stayHint.textContent = '填写入住/离店日期后，住宿费会平均分摊到每一天（每日花费里绿色标记）';
+            return;
+          }
+          const per = amt > 0 ? amt / days : 0;
+          stayHint.textContent = `共 ${days} 天（含首尾）${per > 0 ? ` · 每天 ¥${per.toFixed(2)}` : ''} · 会平均分摊到「每日花费」并用绿色标记`;
+        };
+        // 选择器选完会派发 pickchange，立刻切换住宿区间的显示
+        root.addEventListener('pickchange', (ev) => {
+          if (!ev || !ev.detail || ev.detail.key === 'costItem') syncStay();
+        });
+        root.addEventListener('change', syncStay);
+        root.addEventListener('input', syncStay);
+        syncStay();
+        // 兜底：万一事件没触发（老 WebView），打开表单后短轮询 12 次检查费用项目
+        let stayTicks = 0;
+        const stayTimer = setInterval(() => {
+          stayTicks++;
+          const want = String(current.costItem || '').indexOf('住宿') >= 0;
+          const now = stayBox && stayBox.style.display !== 'none';
+          if (want !== now) syncStay();
+          if (stayTicks > 12) clearInterval(stayTimer);
+        }, 400);
+
         // 识别到多个金额时给出一排可点的候选值，避免自动选错时还要手输
         const chipsBox = root.querySelector('#amtChips');
         const renderChips = (list) => {
@@ -246,8 +315,13 @@ export function openInvoiceForm(file, { onSaved } = {}) {
           const det = buf ? await detectFromPdf(buf) : null;
           detBtn.disabled = false;
           detBtn.textContent = '识别';
-          if (!det || (!det.amount && !det.date)) { toast('没识别到金额，请手动填写', 'err'); return; }
+          if (det && det.reason === 'no-text') { toast('这个 PDF 是图片型发票（没有文字层），读不到金额，请手动填写', 'err'); return; }
+          if (!det || (!det.amount && !det.date)) { toast('没识别到金额（来源:' + ((det && det.via) || '-') + ' 文字' + ((det && det.textLen) || 0) + '字）', 'err'); return; }
           if (det.amount) root.querySelector('[data-f="amount"]').value = det.amount;
+          if (!det.date) {
+            const dm = /(20[2-3]\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])/.exec(String(file.name || ''));
+            if (dm) det.date = dm[1] + '-' + dm[2] + '-' + dm[3];
+          }
           if (det.date) root.querySelector('[data-f="date"]').value = det.date;
           for (const key of ['invoiceType', 'travelType']) {
             if (det[key]) { current[key] = det[key]; setPickUI(root, key, det[key]); }
@@ -264,6 +338,13 @@ export function openInvoiceForm(file, { onSaved } = {}) {
           };
           const amount = Number(String(read('amount')).replace(/[^\d.\-]/g, ''));
           if (!amount || amount <= 0) { toast(`票据 #${file.seq || 1} 金额未填`, 'err'); return; }
+          const isStay = String(current.costItem || '').indexOf('住宿') >= 0;
+          const stayStart = isStay ? read('stayStart') : '';
+          const stayEnd = isStay ? read('stayEnd') : '';
+          if (isStay && stayStart && stayEnd && stayEnd < stayStart) {
+            toast('离店日期不能早于入住日期', 'err');
+            return;
+          }
           const next = {
             ...current,
             amount,
@@ -272,6 +353,8 @@ export function openInvoiceForm(file, { onSaved } = {}) {
             to: read('to'),
             remark: read('remark'),
             dept: state.settings.dept || '',
+            stayStart,
+            stayEnd,
           };
           const name = uniqueNameInPeriod(file.periodId, buildFileName(next, file.name, file.mime), file.id);
           const saved = await repo.saveFile({ ...file, name, meta: next });
@@ -456,9 +539,9 @@ export async function importFiles(periodId, kind, files, { onEach } = {}) {
       amount: 0,
       date: p ? p.start : todayISO(),
       costItem: '', travelType: '', invoiceType: '',
-      dept: state.settings.dept || '', project: '',
+      dept: state.settings.dept || '', project: p ? (p.project || '') : '',
       from: p ? (p.from || '') : '', to: p ? (p.to || '') : '', remark: '',
-    } : { project: '', costItem: '', remark: '', amount: 0 };
+    } : { project: p ? (p.project || '') : '', costItem: '', remark: '', amount: 0 };
     const buf = await toArrayBuffer(file);
     if (!buf || buf.byteLength === 0) {
       toast(`${file.name || '文件'}：读取失败（0 字节），已跳过`, 'err');
@@ -489,6 +572,7 @@ export async function detectImported(files, { onProgress, budgetMs = 15000 } = {
   const targets = files.filter((f) => f.kind === 'invoice' && f.fileKind === 'pdf' && !(Number(f.meta && f.meta.amount) > 0));
   const deadline = Date.now() + budgetMs;
   let detected = 0;
+  let imageOnly = 0;
   for (let i = 0; i < targets.length; i++) {
     const f = targets[i];
     if (onProgress) onProgress(i, targets.length);
@@ -510,10 +594,11 @@ export async function detectImported(files, { onProgress, budgetMs = 15000 } = {
         const name = uniqueNameInPeriod(f.periodId, buildFileName(meta, f.name, f.mime), f.id);
         await repo.saveFile({ ...f, name, meta });
       }
+      if (det && det.reason === 'no-text') imageOnly++;
     } catch (e) { /* 单张失败忽略 */ }
   }
   if (onProgress) onProgress(targets.length, targets.length);
-  return { detected, total: targets.length };
+  return { detected, total: targets.length, imageOnly };
 }
 
 /* ---------------- 识别进度弹层 ---------------- */
