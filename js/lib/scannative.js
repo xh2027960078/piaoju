@@ -1,3 +1,4 @@
+import { detectQuadOnImage } from './scanner.js';
 /* 原生 OpenCV 扫描客户端（文件版）
  * 大图不走 JS 桥的字符串，改为：写入 cache/share → 原生读文件 → 原生写结果文件 → 用 content:// 加载
  */
@@ -112,12 +113,32 @@ export async function scanNativeFile(img, opts) {
   // naturalWidth 在图片未解码完成时是 0，会让坐标变成 Infinity → JSON 变 null → 原生认为"没有四角"
   const iw = img.naturalWidth || img.width || 0;
   const ih = img.naturalHeight || img.height || 0;
+  let quadUse = opts.quad;
+  // 没手动框选时，用 JS 引擎的检测结果（比原生 AI 四角更贴合纸张）
+  if ((!quadUse || quadUse.length !== 4) && opts.autoQuad !== false) {
+    try { const q = detectQuadOnImage(img, 900); if (q && q.length === 4) quadUse = q; } catch (e) { }
+  }
   let corners = 'null';
-  if (opts.quad && opts.quad.length === 4 && iw > 0 && ih > 0) {
-    const norm = opts.quad.map(([x, y]) => [Number((x / iw).toFixed(5)), Number((y / ih).toFixed(5))]);
+  if (quadUse && quadUse.length === 4 && iw > 0 && ih > 0) {
+    const norm = quadUse.map(([x, y]) => [Number((x / iw).toFixed(5)), Number((y / ih).toFixed(5))]);
     const bad = norm.some(([a, b]) => !Number.isFinite(a) || !Number.isFinite(b) || a < -0.5 || a > 1.5 || b < -0.5 || b > 1.5);
     if (!bad) corners = JSON.stringify(norm);
   }
+
+  console.log('SCAN_CORNERS', corners, 'iw=' + iw, 'ih=' + ih, 'quad=' + (opts.quad ? JSON.stringify(opts.quad) : 'null'));
+  // 校正策略：手动拖过四角才做透视；否则只去弯曲（实测更稳，不会把纸边拉歪）
+  let geo = 'dewarp';
+  if (quadUse && quadUse.length === 4 && iw > 0 && ih > 0) {
+    let area = 0;
+    for (let i = 0; i < 4; i++) {
+      const [x1, y1] = quadUse[i];
+      const [x2, y2] = quadUse[(i + 1) % 4];
+      area += x1 * y2 - x2 * y1;
+    }
+    area = Math.abs(area / 2) / (iw * ih);
+    if (area > 0.02 && area < 0.95) geo = 'persp';
+  }
+  const modeWithGeo = String(opts.mode || 'auto') + '|' + geo;
 
   const id = String(++seq);
   const json = await new Promise((resolve, reject) => {
@@ -130,7 +151,7 @@ export async function scanNativeFile(img, opts) {
       reject: (e) => { clearTimeout(timer); reject(e); },
     });
     try {
-      window.Android.scanNativeFile(id, inName, opts.mode || 'auto', corners);
+      window.Android.scanNativeFile(id, inName, modeWithGeo, corners);
     } catch (e) {
       clearTimeout(timer);
       pending.delete(id);
