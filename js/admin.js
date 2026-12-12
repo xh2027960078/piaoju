@@ -335,8 +335,9 @@ function renderDashboard() {
 
   if (!state.events.length) {
     main.innerHTML = `<div class="a-empty">还没有使用数据。让同事打开应用并操作几次，几秒后这里就会出现。</div>
-      ${releaseCardHtml()}`;
+      ${releaseCardHtml()}${webCardHtml()}`;
     wireRelease();
+    wireWebCard();
     return;
   }
 
@@ -436,7 +437,7 @@ function renderDashboard() {
       </div>
     </div>
 
-    ${releaseCardHtml()}`;
+    ${releaseCardHtml()}${webCardHtml()}`;
 
   main.querySelectorAll('.a-dev-row').forEach((row) => {
     row.addEventListener('click', () => {
@@ -446,6 +447,7 @@ function renderDashboard() {
   });
 
   wireRelease();
+  wireWebCard();
 }
 
 /** 发布新版本卡片（即使还没有统计数据也显示） */
@@ -711,3 +713,220 @@ function boot() {
 }
 
 boot();
+
+/* ---------------- 网页版一键发布（GitHub API） ----------------
+   选一个 h5 zip，直接推到 GitHub 仓库，不用手动传文件。
+   需要一个 GitHub Personal Access Token（只勾 repo 或 contents:write）。 */
+
+const GH_KEY = 'piaoju_gh_token';
+const GH_REPO_KEY = 'piaoju_gh_repo';
+const GH_BRANCH_KEY = 'piaoju_gh_branch';
+
+function ghGet(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+function ghSet(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) { /* ignore */ } }
+
+function ghConfig() {
+  return {
+    token: ghGet(GH_KEY),
+    repo: ghGet(GH_REPO_KEY) || 'xh2027960078/piaoju',
+    branch: ghGet(GH_BRANCH_KEY) || 'main',
+  };
+}
+
+const GH_SKIP = [
+  /^models\//,            // 模型不进网页仓库
+  /^\.DS_Store$/,
+  /^__MACOSX\//,
+  /\.map$/,
+];
+
+function ghShouldSkip(path) {
+  return GH_SKIP.some((re) => re.test(path));
+}
+
+/** 取远端已有文件的 sha（不存在返回 null） */
+async function ghSha(cfg, path) {
+  const url = `https://api.github.com/repos/${cfg.repo}/contents/${encodeURI(path)}?ref=${encodeURIComponent(cfg.branch)}`;
+  const r = await fetch(url, {
+    headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/vnd.github+json' },
+  });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`读取 ${path} 失败（${r.status}）`);
+  const j = await r.json();
+  return j.sha || null;
+}
+
+async function ghPut(cfg, path, base64, sha, message) {
+  const url = `https://api.github.com/repos/${cfg.repo}/contents/${encodeURI(path)}`;
+  const body = { message, content: base64, branch: cfg.branch };
+  if (sha) body.sha = sha;
+  const r = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const txt = await r.text().catch(() => '');
+    throw new Error(`写入 ${path} 失败（${r.status}）${txt.slice(0, 120)}`);
+  }
+}
+
+function arrToB64(u8) {
+  let s = '';
+  const CH = 0x8000;
+  for (let i = 0; i < u8.length; i += CH) s += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
+  return btoa(s);
+}
+
+/** 把 zip 里的文件全部推到 GitHub */
+async function publishZip(file, onProgress) {
+  const cfg = ghConfig();
+  if (!cfg.token) throw new Error('先填 GitHub Token（只勾 repo 权限即可）');
+  if (!window.JSZip) throw new Error('JSZip 未加载');
+  const zip = await JSZip.loadAsync(file);
+  // 去掉压缩包里可能多套的一层目录
+  const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir);
+  if (!names.length) throw new Error('zip 是空的');
+  const first = names[0];
+  const rootDir = names.some((n) => n.indexOf('index.html') >= 0) ? '' : (first.indexOf('/') > 0 ? first.slice(0, first.indexOf('/') + 1) : '');
+
+  const targets = names
+    .map((n) => (rootDir && n.indexOf(rootDir) === 0 ? n.slice(rootDir.length) : n))
+    .filter((n) => n && !ghShouldSkip(n));
+
+  let done = 0, added = 0, updated = 0, skipped = 0;
+  for (const path of targets) {
+    const raw = await zip.files[rootDir ? rootDir + path : path].async('uint8array');
+    const localSha = gitBlobSha(raw);
+    const sha = await ghSha(cfg, path);
+    if (sha && sha === localSha) {
+      skipped++;
+      done++;
+      if (onProgress) onProgress(done, targets.length, '跳过 ' + path);
+      continue;
+    }
+    await ghPut(cfg, path, arrToB64(raw), sha, 'web: ' + path);
+    if (sha) updated++; else added++;
+    done++;
+    if (onProgress) onProgress(done, targets.length, path);
+  }
+  return { done, total: targets.length, repo: cfg.repo, branch: cfg.branch, added, updated, skipped };
+}
+
+function webCardHtml() {
+  const cfg = ghConfig();
+  return `
+    <div class="a-card" id="webCard">
+      <h3>网页版一键发布<span>选一个 h5 zip，直接推到 GitHub，不用手动替换文件</span></h3>
+      <div class="a-rel">
+        <div class="a-rel-row">
+          <label style="flex:1">仓库 <input id="ghRepo" type="text" placeholder="owner/repo" value="${esc(cfg.repo)}" /></label>
+          <label>分支 <input id="ghBranch" type="text" style="width:90px" value="${esc(cfg.branch)}" /></label>
+        </div>
+        <label style="display:block;font-size:12px;color:#6b7280;margin:6px 0 4px">GitHub Token（只勾 repo 权限，存在本机浏览器）</label>
+        <input type="password" id="ghToken" placeholder="ghp_xxx / github_pat_xxx" value="${esc(cfg.token)}" />
+        <input type="file" id="ghZip" accept=".zip,application/zip" style="margin-top:10px" />
+        <div class="a-muted" id="ghInfo" style="font-size:12px"></div>
+        <div class="a-rel-actions">
+          <button class="primary" id="ghGo">推送到 GitHub</button>
+          <span id="ghMsg" class="a-muted"></span>
+        </div>
+        <div class="update-bar" id="ghBar" hidden><i style="width:0%"></i></div>
+        <p class="a-muted" style="font-size:12px;line-height:1.6;margin-top:8px">
+          提示：Token 在 GitHub → Settings → Developer settings → Personal access tokens →
+          Fine-grained tokens 生成，仓库权限选 <b>Contents: Read and write</b>。<br/>
+          推送完成后等 1~2 分钟 GitHub Pages 生效，刷新网页即可。
+        </p>
+      </div>
+    </div>`;
+}
+
+function wireWebCard() {
+  const card = document.getElementById('webCard');
+  if (!card) return;
+  const repoEl = document.getElementById('ghRepo');
+  const branchEl = document.getElementById('ghBranch');
+  const tokenEl = document.getElementById('ghToken');
+  const fileEl = document.getElementById('ghZip');
+  const infoEl = document.getElementById('ghInfo');
+  const msgEl = document.getElementById('ghMsg');
+  const barEl = document.getElementById('ghBar');
+  const goEl = document.getElementById('ghGo');
+
+  const saveCfg = () => {
+    ghSet(GH_REPO_KEY, repoEl.value.trim());
+    ghSet(GH_BRANCH_KEY, branchEl.value.trim());
+    ghSet(GH_KEY, tokenEl.value.trim());
+  };
+  [repoEl, branchEl, tokenEl].forEach((el) => el.addEventListener('change', saveCfg));
+
+  fileEl.addEventListener('change', () => {
+    const f = fileEl.files && fileEl.files[0];
+    infoEl.textContent = f ? `${f.name} · ${(f.size / 1024 / 1024).toFixed(2)} MB` : '';
+  });
+
+  goEl.addEventListener('click', async () => {
+    const f = fileEl.files && fileEl.files[0];
+    saveCfg();
+    if (!f) { msgEl.textContent = '先选一个 h5 zip'; return; }
+    if (!ghConfig().token) { msgEl.textContent = '先填 Token'; return; }
+    goEl.disabled = true;
+    msgEl.textContent = '准备中…';
+    barEl.hidden = false;
+    try {
+      const res = await publishZip(f, (done, total, path) => {
+        barEl.querySelector('i').style.width = Math.round((done / total) * 100) + '%';
+        msgEl.textContent = `${done}/${total} · ${path}`;
+      });
+      barEl.querySelector('i').style.width = '100%';
+      msgEl.textContent = `完成：新增 ${res.added || 0}、更新 ${res.updated || 0}、跳过 ${res.skipped || 0}（共 ${res.total}）· 等 1~2 分钟生效`;
+    } catch (e) {
+      msgEl.textContent = '失败：' + ((e && e.message) || '未知错误');
+    } finally {
+      goEl.disabled = false;
+    }
+  });
+}
+
+/* ---------- git blob sha（用于跳过未变文件） ---------- */
+function sha1Bytes(bytes) {
+  const K = [0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xca62c1d6];
+  let h0 = 0x67452301, h1 = 0xefcdab89, h2 = 0x98badcfe, h3 = 0x10325476, h4 = 0xc3d2e1f0;
+  const len = bytes.length;
+  const withPad = new Uint8Array((((len + 9) >> 6) + 1) << 6);
+  withPad.set(bytes);
+  withPad[len] = 0x80;
+  const dv = new DataView(withPad.buffer);
+  dv.setUint32(withPad.length - 8, Math.floor((len * 8) / 0x100000000));
+  dv.setUint32(withPad.length - 4, (len * 8) >>> 0);
+  const w = new Uint32Array(80);
+  for (let off = 0; off < withPad.length; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+    for (let i = 16; i < 80; i++) { const v = w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16]; w[i] = (v << 1) | (v >>> 31); }
+    let a = h0, b = h1, c = h2, d = h3, e = h4;
+    for (let i = 0; i < 80; i++) {
+      let f, k;
+      if (i < 20) { f = (b & c) | ((~b) & d); k = K[0]; }
+      else if (i < 40) { f = b ^ c ^ d; k = K[1]; }
+      else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = K[2]; }
+      else { f = b ^ c ^ d; k = K[3]; }
+      const t = (((a << 5) | (a >>> 27)) + f + e + k + w[i]) >>> 0;
+      e = d; d = c; c = ((b << 30) | (b >>> 2)) >>> 0; b = a; a = t;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
+  }
+  const hex = (n) => n.toString(16).padStart(8, '0');
+  return hex(h0) + hex(h1) + hex(h2) + hex(h3) + hex(h4);
+}
+
+function gitBlobSha(bytes) {
+  const head = new TextEncoder().encode('blob ' + bytes.length + '\u0000');
+  const all = new Uint8Array(head.length + bytes.length);
+  all.set(head, 0);
+  all.set(bytes, head.length);
+  return sha1Bytes(all);
+}
