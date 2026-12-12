@@ -1,7 +1,8 @@
 /* 应用入口：导航、顶栏、初始化 */
 
-import { state, loadAll, loadSettings, refresh, subscribe, totals, missingRows } from './store.js';
+import { state, loadAll, loadSettings, refresh, subscribe, totals, totalsByPaid, missingRows } from './store.js';
 import { renderPeriods, createPeriod } from './views/periods.js';
+import { initIncoming } from './incoming.js';
 import { renderDetail } from './views/detail.js';
 import { renderCharts } from './views/chartsview.js';
 import { renderExport } from './views/exportview.js';
@@ -92,14 +93,22 @@ function renderTopbar() {
   pageTitle.textContent = t.title;
   let sub = t.sub;
   if (state.tab === 'home' && (state.homeSeg || 'periods') === 'periods') {
-    const tot = totals();
-    sub = state.periods.length
-      ? `${tot.periods} 个周期 · ${tot.invoices} 张票据 · 合计 ¥${money(tot.amount, false)}`
-      : '按出差周期整理票据，报销不再漏单';
+    if (!state.periods.length) {
+      pageSub.textContent = '按出差周期整理票据，报销不再漏单';
+      sub = null;
+    } else {
+      const tp = totalsByPaid();
+      // 顶部只保留已报销 / 未报销金额，不显示合计和周期数量
+      pageSub.innerHTML = `<span class="sub-sum">`
+        + `<i class="dot ok"></i>已报销 ¥${money(tp.paid, false)}`
+        + `<i class="dot gray"></i>未报销 ¥${money(tp.unpaid, false)}`
+        + `</span>`;
+      sub = null;
+    }
   }
   if (state.tab === 'home' && state.homeSeg === 'charts') sub = '报销花费一览';
   if (state.tab === 'home' && state.homeSeg === 'export') sub = '打包 ZIP / 生成报销单';
-  pageSub.textContent = sub;
+  if (sub !== null) pageSub.textContent = sub;
   topActions.innerHTML = '';
   topActions.style.flexDirection = '';
 }
@@ -267,6 +276,7 @@ async function init() {
   await loadSettings();
   applyAppearance(state.settings);
   await loadAll();
+  initIncoming();
 
   // 首次启动：写入内置模板
   if (!state.template) {
