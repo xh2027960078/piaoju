@@ -1,7 +1,7 @@
 /* 周期列表 */
 
 import { state, statsByPeriod, refresh } from '../store.js';
-import { esc, icon, daysBetween, actionSheet, confirmSheet, toast, money } from '../ui.js';
+import { esc, icon, daysBetween, actionSheet, confirmSheet, toast, money, fmtPaidAt } from '../ui.js';
 import { openPeriodForm } from '../forms.js';
 import { repo } from '../db.js';
 import { rerender } from '../render.js';
@@ -89,7 +89,7 @@ export function renderPeriods(root) {
           </div>
           <div style="text-align:right">
             <div class="period-amount"><small>¥</small>${money(st.amount, false)}</div>
-            <div style="margin-top:5px"><span class="badge ${paid ? 'green' : 'gray'}">${paid ? '已报销' : '未报销'}</span></div>
+            <div style="margin-top:5px"><span class="badge ${paid ? 'green' : 'gray'}">${paid ? '已报销' : '未报销'}</span>${paid && p.reimbursedAt ? `<div class="paid-at">${fmtPaidAt(p.reimbursedAt)}</div>` : ''}</div>
           </div>
         </div>
         <div class="period-stats">
