@@ -7,7 +7,7 @@ import { saveBlob, openBlob, shareBlob } from './platform.js';
 
 const KIND_LABEL = { image: '图片', pdf: 'PDF', other: '文件' };
 
-import { loadPdfLib } from './pdftext.js';
+import { loadPdfLib, renderPageRobust } from './pdftext.js';
 import { track } from './telemetry.js';
 
 
@@ -120,7 +120,8 @@ async function renderPdf(root, buf) {
   const lib = await loadPdfLib();
   const box = root.querySelector('#pdfBox');
   if (!box) return;
-  const doc = await lib.getDocument({ data: new Uint8Array(buf) }).promise;
+  // 传副本：pdf.js 会把 buffer 转移给 worker（原 buffer 会变成 detached）
+  const doc = await lib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
   let pageNo = 1;
 
   const canvas = document.createElement('canvas');
@@ -149,10 +150,30 @@ async function renderPdf(root, buf) {
       const vp = page.getViewport({ scale: (width / base.width) * dpr });
       canvas.width = Math.floor(vp.width);
       canvas.height = Math.floor(vp.height);
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      // 有些发票 PDF 直接渲染只剩框线：内部会自动换打印意图/直接画内嵌图片
+      const rr = await renderPageRobust(page, vp, canvas, buf);
+      // 诊断行：把 PDF 解析情况显示出来，便于定位"预览空白/识别不到金额"
+      try {
+        const d = (rr && rr.diag) || {};
+        const bits = [];
+        bits.push('pdf.js文字 ' + (d.pjLen || 0));
+        bits.push('自研解析 ' + (d.fbLen || 0));
+        bits.push('墨迹 ' + (((rr && rr.ink) || 0) * 100).toFixed(1) + '%');
+        if (rr && rr.appendix) bits.push('已追加文字');
+        if (rr && rr.textFallback) bits.push('整页文字兜底');
+        if (rr && rr.images) bits.push('内嵌图片 ' + rr.images);
+        if (rr && rr.retried) bits.push('打印意图');
+        if (d.native) {
+          const n = d.native;
+          bits.push('解析步骤:' + (n.step || '-') + (n.objects ? (' 对象' + n.objects) : '') + (n.streams ? (' 流' + n.streams) : '') + (n.inflated ? (' 解压' + n.inflated) : '') + (n.inflateFailed ? (' 解压失败' + n.inflateFailed) : '') + (n.cmaps != null ? (' CMap' + n.cmaps) : '') + (n.pieces != null ? (' 片段' + n.pieces) : ''));
+        }
+        if (d.err) bits.push('错误: ' + d.err);
+        if (d.native && d.native.err) bits.push('解析异常: ' + d.native.err);
+        const line = document.createElement('div');
+        line.style.cssText = 'font-size:11px;color:#9aa0a6;margin-top:6px;line-height:1.5;word-break:break-all';
+        line.textContent = 'PDF 诊断 · ' + bits.join(' · ');
+        box.appendChild(line);
+      } catch (e) { /* 诊断失败不影响预览 */ }
       pageNo = n;
       if (pageLabel) pageLabel.textContent = `${n} / ${doc.numPages}`;
     } finally {
