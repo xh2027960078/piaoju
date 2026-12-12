@@ -1,8 +1,8 @@
 {
-    "versionCode":  142,
-    "versionName":  "1.9.3",
-    "url":  "https://pihrlxposrvbifachezg.supabase.co/storage/v1/object/public/app/piaoju-1.9.3.apk",
+    "versionCode":  143,
+    "versionName":  "1.9.4",
+    "url":  "https://pihrlxposrvbifachezg.supabase.co/storage/v1/object/public/app/piaoju-1.9.4.apk",
     "size":  27203073,
-    "notes":  "1. 新增本地推送工具「推送网页版.html」：双击打开即可推送，无需等 GitHub 上线\n2. 一键发布会跳过未改动的文件（比对 git blob sha），第二次推送几秒完成\n3. 管理页一键发布同步支持跳过未变文件，并显示 新增/更新/跳过 统计",
+    "notes":  "1. 修复 apkUrl 兜底链接一直指向旧包（piaoju-1.3.5.apk）：改为跟随版本号，现在是 piaoju-1.9.4-143.apk\n2. 版本 1.9.4 / versionCode 143",
     "force":  false
 }
