@@ -184,31 +184,34 @@ async function apkInternalVersion(file) {
     const entry = zip.file('assets/www/js/config.js') || (zip.file(/assets\/www\/js\/config\.js$/) || [])[0];
     if (!entry) return null;
     const txt = await entry.async('string');
-    // ① 字面量：version: '1.9.4'
-    let m = txt.match(/version:\s*['"]([^'"]+)['"]/);
-    if (m) return m[1];
-    // ② 变量形式：version: APP_VERSION → 再找 const APP_VERSION = '1.9.4'
+    return parseVersionFromConfig(txt);
+  } catch (e) {
+    return null;
+  }
+}
+
+/** 从 config.js 文本里解析出版本名与 versionCode */
+function parseVersionFromConfig(txt) {
+  const out = { version: null, code: null };
+  // 版本名：字面量 / 变量 / 模板字符串
+  let m = txt.match(/version:\s*['"]([^'"]+)['"]/);
+  if (m) out.version = m[1];
+  if (!out.version) {
     m = txt.match(/version:\s*([A-Za-z_][A-Za-z0-9_]*)/);
     if (m) {
       const re = new RegExp(String(m[1]) + "\\s*=\\s*['\"]([^'\"]+)['\"]");
       const m2 = txt.match(re);
-      if (m2) return m2[1];
+      if (m2) out.version = m2[1];
     }
-    // ③ 模板字符串：version: `1.9.4`
-    m = txt.match(/version:\s*`([^`]+)`/);
-    if (m) return m[1];
-    // ④ 兜底：assets/www/app/version.json
-    const vj = zip.file('assets/www/app/version.json');
-    if (vj) {
-      try {
-        const j = JSON.parse(await vj.async('string'));
-        if (j && j.version) return String(j.version);
-      } catch (e2) { /* ignore */ }
-    }
-    return null;
-  } catch (e) {
-    return null;
   }
+  if (!out.version) {
+    m = txt.match(/version:\s*`([^`]+)`/);
+    if (m) out.version = m[1];
+  }
+  // versionCode
+  m = txt.match(/versionCode:\s*(\d+)/);
+  if (m) out.code = Number(m[1]);
+  return out;
 }
 
 async function deleteRelease(id) {
@@ -580,13 +583,22 @@ function wireRelease() {
       const info = main.querySelector('#relApkInfo');
       const f = fileEl.files && fileEl.files[0];
       fileEl.dataset.apkVersion = '';
+      fileEl.dataset.apkCode = '';
       if (!f) { if (info) info.textContent = ''; return; }
       if (info) { info.textContent = '正在读取 APK 版本…'; info.style.color = ''; }
-      const v = await apkInternalVersion(f);
-      fileEl.dataset.apkVersion = v || '';
+      const det = await apkInternalVersion(f);
+      const ver = det && det.version ? det.version : '';
+      const code = det && det.code ? det.code : 0;
+      fileEl.dataset.apkVersion = ver;
+      fileEl.dataset.apkCode = code ? String(code) : '';
+      // 自动回填版本号，避免「记录 144、安装包 143」这种不一致
+      const nameEl = main.querySelector('#relName');
+      const codeEl = main.querySelector('#relCode');
+      if (ver && nameEl) nameEl.value = ver;
+      if (code && codeEl) codeEl.value = String(code);
       if (info) {
-        if (v) {
-          info.textContent = '检测到 APK 内部版本：' + v + '（' + (f.size / 1024 / 1024).toFixed(2) + ' MB）';
+        if (ver) {
+          info.textContent = '检测到 APK 内部版本：v' + ver + (code ? '（#' + code + '）' : '') + ' · ' + (f.size / 1024 / 1024).toFixed(2) + ' MB · 已自动填入版本号';
           info.style.color = '';
         } else {
           info.textContent = '无法识别版本，可能不是本项目打出的安装包';
@@ -644,7 +656,7 @@ async function publishFromForm() {
   if (!name) { msg.textContent = '请填写版本名'; return; }
   const dup = (state.releases || []).find((r) => Number(r.version_code) === code);
   if (dup) { msg.textContent = `versionCode #${code} 已存在（v${dup.version_name}），请先删除那条记录或改用更大的编号`; return; }
-  const apkVer = fileEl.dataset.apkVersion || '';
+      const apkVer = fileEl.dataset.apkVersion || '';
   if (!apkVer) { msg.textContent = '无法识别这个 APK 的内部版本，请确认选的是「票据管家-vX.apk」'; return; }
   const forceEl = main.querySelector('#relForce');
   const force = !!(forceEl && forceEl.checked);
