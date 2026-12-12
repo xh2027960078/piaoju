@@ -215,7 +215,7 @@ export function renderScan(root, back) {
       title: '第 ' + (Number(el.dataset.open) + 1) + ' 页',
       body: `<img src="${p.dataUrl}" style="width:100%;border-radius:12px;display:block" alt="扫描页" />
         <p class="hint" style="margin-top:8px">${p.found ? '已按四角矫正' : '未使用四角：保留整张图片'}</p>
-        <p class="hint" data-page-dbg style="font-size:11px;color:#9ca3af;word-break:break-all">诊断：v${(nativeVersion().split('|')[0] || '?')}　四角 ${p.found ? '有' : '无'}　模式 ${p.mode || st.mode}</p>`,
+        <p class="hint" data-page-dbg style="font-size:11px;color:#9ca3af;word-break:break-all">诊断：v${(nativeVersion().split('|')[0] || '?')}　四角${p.usedQuad ? '已发' : '未发'}　found ${p.found ? 1 : 0}　模式 ${p.mode || st.mode}</p>`,
       foot: '<button class="btn primary" data-x="1">关闭</button>',
     });
   }));
@@ -244,6 +244,11 @@ export function renderScan(root, back) {
       if (dbg) {
         dbg.textContent = '诊断：模型 ' + state + '　' + info + '　版本 ' + (v.split('|')[0] || '');
         dbg.hidden = false;
+      }
+      // 去弯曲状态以 modelInfo 为准（版本串里的 ORT 字段只做粗判）
+      if (engNote) {
+        const devOk2 = state === 'ready' ? '✓' : '✗';
+        engNote.textContent = engNote.textContent.replace(/去弯曲\s*[✓✗]/g, '去弯曲 ' + devOk2);
       }
       const missing = state !== 'ready';
       dlBox.hidden = !missing;
