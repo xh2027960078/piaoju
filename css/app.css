@@ -1384,3 +1384,8 @@ body.has-wallpaper .stat {
 }
 .pv-state.ok { color: var(--ok, #2fa36b); }
 .pv-state.unpaid { color: var(--danger, #e5484d); }
+/* 周期卡片上的报销时间 */
+.paid-at {
+  margin-top: 3px; font-size: 11px; color: var(--ok, #2fa36b);
+  font-variant-numeric: tabular-nums; text-align: right;
+}
